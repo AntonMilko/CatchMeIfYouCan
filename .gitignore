@@ -7,3 +7,9 @@ Saved/
 .idea/
 *.sln
 *.suo
+/ArtSource/
+__pycache__/
+*.py[cod]
+/Tools/BuildingDedupRust/target/
+/Content/ThirdPerson/Maps/Tests/SPB_BuildingMaterial_Test*.umap
+/Content/ThirdPerson/CityGenerated/BuildingMaterialTests/

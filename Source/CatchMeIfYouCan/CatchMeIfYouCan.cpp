@@ -2,5 +2,29 @@
 
 #include "CatchMeIfYouCan.h"
 #include "Modules/ModuleManager.h"
+#include "CityBuildingMaterialLibrary.h"
+#include "Misc/CoreDelegates.h"
 
-IMPLEMENT_PRIMARY_GAME_MODULE( FDefaultGameModuleImpl, CatchMeIfYouCan, "CatchMeIfYouCan" );
+class FCatchMeIfYouCanModule : public FDefaultGameModuleImpl
+{
+public:
+    virtual void StartupModule()override
+    {
+        FDefaultGameModuleImpl::StartupModule();
+#if WITH_EDITOR
+        RegisterCityMaterialInput();
+        FCoreDelegates::GetOnPostEngineInit().AddRaw(this,&FCatchMeIfYouCanModule::OnEditorReady);
+#endif
+    }
+    virtual void ShutdownModule()override
+    {
+#if WITH_EDITOR
+        FCoreDelegates::GetOnPostEngineInit().RemoveAll(this);UnregisterCityMaterialInput();
+#endif
+        FDefaultGameModuleImpl::ShutdownModule();
+    }
+#if WITH_EDITOR
+    void OnEditorReady(){RegisterCityMaterialInput();}
+#endif
+};
+IMPLEMENT_PRIMARY_GAME_MODULE(FCatchMeIfYouCanModule,CatchMeIfYouCan,"CatchMeIfYouCan");
