@@ -14,9 +14,11 @@ Saved/
 .idea/
 *.sln
 *.suo
-/ArtSource/
+/ImportWorld/ArtSource/
+/ImportWorld/Results/
+/ImportWorld/Build/
 __pycache__/
 *.py[cod]
-/Tools/BuildingDedupRust/target/
+/ImportWorld/Tools/BuildingDedupRust/target/
 /Content/ThirdPerson/Maps/Tests/SPB_BuildingMaterial_Test*.umap
 /Content/ThirdPerson/CityGenerated/BuildingMaterialTests/
