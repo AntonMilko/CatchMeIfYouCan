@@ -1,4 +1,11 @@
 Binaries/
+!/Binaries/
+/Binaries/*
+!/Binaries/Win64/
+/Binaries/Win64/*
+!/Binaries/Win64/CatchMeIfYouCanEditor.target
+!/Binaries/Win64/UnrealEditor-CatchMeIfYouCan.dll
+!/Binaries/Win64/UnrealEditor.modules
 Build/
 DerivedDataCache/
 Intermediate/
