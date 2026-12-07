@@ -29,4 +29,4 @@ py -m pip install numpy Pillow   # один раз
 
 Проверь `success: true` в `Results/CityImport/Incremental/Miami/import-report.json` и `Results/CityTerrain/Incremental/Miami/terrain-report.json` внутри `ImportWorld`.
 
-Для переноса на другой ПК достаточно проекта с `Content`, библиотеки и исходников выбранного города.
+На другом ПК после клонирования выполни `git lfs pull`, чтобы получить карты. Для импорта нового города добавь его исходники в `ArtSource`.
