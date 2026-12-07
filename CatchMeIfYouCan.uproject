@@ -66,7 +66,7 @@
 		},
 		{
 			"Name": "Interchange",
-			"Enabled": false,
+			"Enabled": true,
 			"SupportedTargetPlatforms": [
 				"Win64",
 				"Linux",

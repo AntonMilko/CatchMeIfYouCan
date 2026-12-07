@@ -206,6 +206,8 @@ struct ScanSummary {
     errors: Vec<Value>,
     #[serde(default)]
     source_folders: Vec<String>,
+    #[serde(default)]
+    relative_paths: bool,
 }
 #[derive(Clone, Deserialize)]
 struct Measurement {
@@ -408,12 +410,13 @@ fn make_mesh(
 fn extract(
     report: &Report,
     source: &str,
+    source_path: &Path,
     report_hash: String,
     args: &Args,
     budget: &Budget,
     log: &Logger,
 ) -> Result<Option<FileCache>> {
-    let geometries = fbx::read_for_analysis(Path::new(&report.source))?;
+    let geometries = fbx::read_for_analysis(source_path)?;
     let unit = report
         .settings
         .get("UnitScaleFactor")
@@ -697,10 +700,15 @@ fn run(args: Args) -> Result<()> {
             || (args.allow_source_errors && summary.status.starts_with("complete")),
         "Input box measurement run is incomplete"
     );
+    let source_root = if summary.relative_paths {
+        args.scan.join(&summary.root)
+    } else {
+        PathBuf::from(&summary.root)
+    };
     let mut expected: HashSet<_> = summary
         .files
         .iter()
-        .map(|e| Path::new(&summary.root).join(&e.source).canonicalize())
+        .map(|e| source_root.join(&e.source).canonicalize())
         .collect::<std::io::Result<_>>()?;
     if args.allow_source_errors {
         for error in &summary.errors {
@@ -708,15 +716,20 @@ fn run(args: Args) -> Result<()> {
                 .get("source")
                 .and_then(Value::as_str)
                 .context("Source error without source path")?;
-            expected.insert(Path::new(&summary.root).join(source).canonicalize()?);
+            expected.insert(source_root.join(source).canonicalize()?);
         }
     }
     let mut actual = HashSet::new();
     if summary.source_folders.is_empty() {
-        find_fbx(Path::new(&summary.root), &mut actual)?;
+        find_fbx(&source_root, &mut actual)?;
     } else {
         for folder in &summary.source_folders {
-            find_fbx(Path::new(folder), &mut actual)?;
+            let folder = if summary.relative_paths {
+                source_root.join(folder)
+            } else {
+                PathBuf::from(folder)
+            };
+            find_fbx(&folder, &mut actual)?;
         }
     }
     ensure!(
@@ -775,7 +788,13 @@ fn run(args: Args) -> Result<()> {
             break;
         }
         let report: Report = serde_json::from_slice(&fs::read(args.scan.join(&entry.result))?)?;
-        let metadata = fs::metadata(&report.source)?;
+        let source_path = if summary.relative_paths {
+            ensure!(report.source == entry.source, "Report source does not match the scan");
+            source_root.join(&entry.source)
+        } else {
+            PathBuf::from(&report.source)
+        };
+        let metadata = fs::metadata(&source_path)?;
         let ns = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
         ensure!(
             metadata.len() == report.source_size_bytes && ns == report.source_mtime_ns as u128,
@@ -808,6 +827,7 @@ fn run(args: Args) -> Result<()> {
             match extract(
                 &report,
                 &entry.source,
+                &source_path,
                 report_hashes[i].clone(),
                 &args,
                 &budget,

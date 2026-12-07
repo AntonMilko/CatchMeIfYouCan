@@ -10,6 +10,8 @@ use std::{
     io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::Path,
 };
+#[path = "city-export/shared.rs"]
+mod shared;
 type Matrix = [[f64; 4]; 4];
 #[derive(Deserialize)]
 struct Entry {
@@ -30,7 +32,6 @@ struct Raw {
 }
 #[derive(Deserialize)]
 struct Report {
-    source: String,
     measurements: Vec<Raw>,
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -223,10 +224,7 @@ fn align(
         json!({"anchor_source_index":anchor,"supported_edges":edges.len(),"raster_georeference_fallback_tiles":fallback_count,"max_cycle_residual_cm":maximum,"offsets_fbx_cm":offset,"vertical_offsets_applied":false}),
     ))
 }
-fn raster_origin(report: &Report) -> Result<P> {
-    let folder = Path::new(&report.source)
-        .parent()
-        .context("FBX folder missing")?;
+fn raster_origin(report: &Report, folder: &Path) -> Result<P> {
     let wld: Vec<f64> = fs::read_to_string(folder.join("OSM_MAPNIK_WM.wld"))?
         .split_whitespace()
         .map(str::parse)
@@ -329,16 +327,23 @@ fn run() -> Result<()> {
     let project = building_dedup::paths::world_root();
     let mut run = project.join("Results/BuildingDedupRust/saint_petersburg_3m_v2");
     let mut out = project.join("Results/CityImport/SPB_Test");
+    let mut root = project.join("ArtSource");
     let mut scan = project.join("Results/BoxScanner/20261203_200347_688090");
     let mut area_center: Option<[f64; 2]> = None;
     let mut full = false;
     let mut area = 1000_f64;
     let mut cell = 256_f64;
     let mut args = std::env::args().skip(1);
+    let mut global_run = None;
+    let mut seed = None;
+    let mut prepared = None;
+    let mut publish = None;
+    let mut library = project.join("AssetLibrary/city-meshes.bin.gz");
+    let mut map_name = None;
     while let Some(a) = args.next() {
         if a == "--help" {
             println!(
-                "city-export [--run DIR] [--scan DIR] [--out DIR] [--area-m 1000] [--center-m X,Y] [--cell-m 256] [--full]\nDefaults are inside ImportWorld/Results. Exports JSON manifests; never launches Unreal."
+                "city-export [--root DIR] [--run DIR] [--scan DIR] [--out DIR] [--area-m 1000] [--center-m X,Y] [--cell-m 256] [--full]\ncity-export --global-run DIR --out DIR [--root DIR] [--cell-m 256]\ncity-export --seed-library IMPORTED_MANIFEST_ROOT [--library FILE]\ncity-export --prepared-city PREPARED_DIR --out DIR [--map-name NAME] [--library FILE] [--root DIR] [--cell-m 256]\ncity-export --publish-city EXPORT_DIR [--library FILE]\nSource root defaults to ImportWorld/ArtSource. Exports JSON manifests; never launches Unreal."
             );
             return Ok(());
         }
@@ -348,6 +353,13 @@ fn run() -> Result<()> {
         }
         let v = args.next().context("Missing argument")?;
         match a.as_str() {
+            "--global-run" => global_run = Some(std::path::PathBuf::from(v)),
+            "--seed-library" => seed = Some(std::path::PathBuf::from(v)),
+            "--prepared-city" => prepared = Some(std::path::PathBuf::from(v)),
+            "--publish-city" => publish = Some(std::path::PathBuf::from(v)),
+            "--library" => library = v.into(),
+            "--map-name" => map_name = Some(v),
+            "--root" => root = v.into(),
             "--run" => run = v.into(),
             "--out" => out = v.into(),
             "--scan" => scan = v.into(),
@@ -371,6 +383,22 @@ fn run() -> Result<()> {
         area.is_finite() && cell.is_finite() && area >= 256. && cell >= 128.,
         "Invalid spatial sizes"
     );
+    ensure!([&global_run, &seed, &prepared, &publish].into_iter().filter(|v| v.is_some()).count() <= 1,
+        "Choose just one export or library operation");
+    if let Some(seed) = seed {
+        return shared::seed_library(&library, &seed, &project);
+    }
+    if let Some(prepared) = prepared {
+        ensure!(out != project.join("Results/CityImport/SPB_Test"), "Use an explicit --out for incremental city manifests");
+        return shared::export_incremental(&prepared, &out, &root, &project, &library, map_name.as_deref(), cell);
+    }
+    if let Some(publish) = publish {
+        return shared::publish_city(&library, &publish, &project);
+    }
+    if let Some(global_run) = global_run {
+        ensure!(out != project.join("Results/CityImport/SPB_Test"), "Use an explicit --out for shared city manifests");
+        return shared::export(&global_run, &out, &root, &project, cell);
+    }
     fs::create_dir_all(&out)?;
     let results: Value =
         serde_json::from_reader(BufReader::new(File::open(run.join("summary.json"))?))?;
@@ -390,7 +418,9 @@ fn run() -> Result<()> {
     for (i, e) in summary.files.iter().enumerate() {
         println!("[scan {}/{}] {}", i + 1, summary.files.len(), e.source);
         let r: Report = serde_json::from_reader(BufReader::new(File::open(scan.join(&e.result))?))?;
-        origins.push(raster_origin(&r)?);
+        let source = root.join(&e.source);
+        let folder = source.parent().context("FBX folder missing")?;
+        origins.push(raster_origin(&r, folder)?);
         for m in r.measurements {
             if !m.name.to_uppercase().starts_with("EXPORT_OSM_MAPNIK") {
                 // A Blender startup cube in tile 4 sits at the geographic origin,

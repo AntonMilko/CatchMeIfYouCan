@@ -2,6 +2,7 @@ param(
     [double]$AreaMetres=4000,
     [string]$CenterMetres='0,0',
     [double]$CellMetres=256,
+    [string]$EngineDir,
     [switch]$BuildEditor,
     [switch]$ExportOnly,
     [switch]$Full,
@@ -11,7 +12,8 @@ param(
 $ErrorActionPreference='Stop'
 $worldDir=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $projectDir=Split-Path $worldDir -Parent
-$engineDir='C:\Program Files\Epic Games\UE_5.8'
+if (-not $EngineDir) { $EngineDir=$env:IMPORTWORLD_UE_ROOT }
+if (-not $EngineDir) { $EngineDir=Join-Path $env:ProgramFiles 'Epic Games/UE_5.8' }
 $env:CARGO_TARGET_DIR=Join-Path $worldDir 'Build/Rust'
 $cargoExe=Join-Path $env:USERPROFILE '.cargo/bin/cargo.exe'
 $env:Path=(Split-Path $cargoExe)+';'+$env:Path

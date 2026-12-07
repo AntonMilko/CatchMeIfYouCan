@@ -5,11 +5,28 @@ fn find_world(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|p| {
-            p.join("Tools/BuildingDedupRust/Cargo.toml").is_file()
-                && p.join("ArtSource").is_dir()
-                && p.join("Results").is_dir()
+            p.join("Tools").is_dir() && p.join("ArtSource").is_dir()
         })
         .map(Path::to_path_buf)
+}
+/// Express a path relative to the directory containing its report, when on the same volume.
+pub fn relative_to(path: &Path, base: &Path) -> PathBuf {
+    let mut path_parts = path.components().peekable();
+    let mut base_parts = base.components().peekable();
+    if path_parts.peek() != base_parts.peek() {
+        return path.to_path_buf();
+    }
+    while path_parts.peek().is_some() && path_parts.peek() == base_parts.peek() {
+        path_parts.next();
+        base_parts.next();
+    }
+    let mut relative = PathBuf::new();
+    relative.extend(base_parts.map(|_| ".."));
+    relative.extend(path_parts);
+    if relative.as_os_str().is_empty() {
+        relative.push(".");
+    }
+    relative
 }
 pub fn world_root() -> PathBuf {
     std::env::current_exe()

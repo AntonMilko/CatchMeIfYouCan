@@ -1,6 +1,6 @@
 //! Shared inventory, checkpoints and native measurement stage for city analysis.
 use crate::{
-    fbx,
+    fbx, paths,
     measurement::{self, Report},
 };
 use anyhow::{Context, Result, ensure};
@@ -35,6 +35,24 @@ pub struct Inventory {
     pub cities: BTreeMap<String, usize>,
     pub blend_without_fbx: Vec<String>,
     pub skipped_links: Vec<String>,
+}
+impl Inventory {
+    fn source_scopes(&self) -> Vec<PathBuf> {
+        self.source_folders
+            .iter()
+            .map(|path| paths::relative_to(path, &self.root))
+            .collect()
+    }
+
+    pub fn portable_snapshot(&self) -> Self {
+        let mut snapshot = self.clone();
+        snapshot.root = PathBuf::from(".");
+        snapshot.source_folders = self.source_scopes();
+        for file in &mut snapshot.files {
+            file.path = PathBuf::from(&file.relative);
+        }
+        snapshot
+    }
 }
 pub fn canonical(path: &Path) -> Result<PathBuf> {
     let p = fs::canonicalize(path)?;
@@ -346,7 +364,7 @@ pub fn merge_prepared(
             let bytes = fs::read(report)?;
             let r: Report = serde_json::from_slice(&bytes)?;
             ensure!(
-                r.source == f.path.to_string_lossy()
+                r.source == f.relative
                     && r.source_size_bytes == f.size
                     && r.source_mtime_ns == f.modified_ns,
                 "Prepared measurement is stale: {}",
@@ -389,7 +407,7 @@ pub fn merge_prepared(
         known.is_empty() && errors.is_empty(),
         "Prepared map selection differs from the requested selection"
     );
-    let summary = json!({"schema_version":2,"measurement_version":1,"root":inv.root,"source_folders":inv.source_folders,"output":out,"mode":"measurement_only_no_replacement_threshold","files_total":inv.files.len(),"files_processed":inv.files.len(),"files":entries,"errors":file_errors,"counts":counts,"blend_without_fbx":inv.blend_without_fbx,"skipped_links":inv.skipped_links,"status":if file_errors.is_empty()&&inv.blend_without_fbx.is_empty()&&inv.skipped_links.is_empty(){"complete"}else{"complete_with_errors_or_uncovered_sources"},"deviation_summary_all":measurement::deviation_summary(all),"deviation_summary_quadrilateral":measurement::deviation_summary(quads)});
+    let summary = json!({"schema_version":2,"measurement_version":1,"relative_paths":true,"root":paths::relative_to(&inv.root,out),"source_folders":inv.source_scopes(),"output":".","mode":"measurement_only_no_replacement_threshold","files_total":inv.files.len(),"files_processed":inv.files.len(),"files":entries,"errors":file_errors,"counts":counts,"blend_without_fbx":inv.blend_without_fbx,"skipped_links":inv.skipped_links,"status":if file_errors.is_empty()&&inv.blend_without_fbx.is_empty()&&inv.skipped_links.is_empty(){"complete"}else{"complete_with_errors_or_uncovered_sources"},"deviation_summary_all":measurement::deviation_summary(all),"deviation_summary_quadrilateral":measurement::deviation_summary(quads)});
     atomic_json(&out.join("summary.json"), &summary)?;
     write_csv(out, summary["files"].as_array().unwrap())?;
     Ok(summary)
@@ -446,8 +464,9 @@ pub fn write_csv(out: &Path, files: &[Value]) -> Result<()> {
         w.write_all(header.as_bytes())?;
     }
     for entry in files {
-        let r: Report =
-            serde_json::from_reader(File::open(out.join(entry["result"].as_str().unwrap()))?)?;
+        let r: Report = serde_json::from_slice(&fs::read(
+            out.join(entry["result"].as_str().unwrap()),
+        )?)?;
         for m in r.measurements {
             let b = &m.fit;
             let cells = vec![
@@ -524,7 +543,7 @@ pub fn scan(
     let mut quad_deviations = Vec::new();
     let mut reused = 0;
     let mut complete = true;
-    let mut summary = json!({"schema_version":2,"measurement_version":1,"root":inv.root,"source_folders":inv.source_folders,"output":out,"coordinate_space":"FBX world, centimetres. Axis conversion to Unreal is NOT applied.","mode":"measurement_only_no_replacement_threshold","files_total":inv.files.len(),"blend_without_fbx":inv.blend_without_fbx,"skipped_links":inv.skipped_links,"status":"running","files":[],"errors":[]});
+    let mut summary = json!({"schema_version":2,"measurement_version":1,"relative_paths":true,"root":paths::relative_to(&inv.root,out),"source_folders":inv.source_scopes(),"output":".","coordinate_space":"FBX world, centimetres. Axis conversion to Unreal is NOT applied.","mode":"measurement_only_no_replacement_threshold","files_total":inv.files.len(),"blend_without_fbx":inv.blend_without_fbx,"skipped_links":inv.skipped_links,"status":"running","files":[],"errors":[]});
     for (i, f) in inv.files.iter().enumerate() {
         if !control.active() {
             complete = false;
@@ -536,14 +555,14 @@ pub fn scan(
         let name = format!("{}.json", &digest(&f.relative)?[..24]);
         let path = out.join(&name);
         let cached = if path.exists() {
-            serde_json::from_reader::<_, Report>(File::open(&path)?)
+            serde_json::from_slice::<Report>(&fs::read(&path)?)
                 .ok()
                 .filter(|r| {
                     r.schema_version == 2
                         && r.measurement_version == 1
                         && r.source_size_bytes == f.size
                         && r.source_mtime_ns == f.modified_ns
-                        && r.source == f.path.to_string_lossy()
+                        && r.source == f.relative
                 })
         } else {
             None
@@ -572,7 +591,7 @@ pub fn scan(
             })
         };
         match result {
-            Ok(r) => {
+            Ok(mut r) => {
                 let m = fs::metadata(&f.path)?;
                 ensure!(
                     m.len() == f.size
@@ -582,6 +601,7 @@ pub fn scan(
                     f.relative
                 );
                 if !was_cached {
+                    r.source.clone_from(&f.relative);
                     atomic_json(&path, &r)?;
                 }
                 for (k, v) in &r.counts {

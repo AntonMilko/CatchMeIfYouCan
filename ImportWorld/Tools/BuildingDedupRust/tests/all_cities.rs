@@ -468,6 +468,40 @@ fn global_cross_city_reuse_and_comparison_checkpoint() {
     assert_eq!(json_file(run.join("summary.json"))["status"], "complete");
 }
 #[test]
+fn prepared_maps_and_cross_map_resume_after_moving_workspace() {
+    let t = Temp::new();
+    let original = t.0.join("original");
+    let root = original.join("ArtSource");
+    let output = original.join("Results");
+    fixture(&root.join("A/a.fbx"), 7., false, 0., 1., false);
+    fixture(&root.join("B/b.fbx"), 8., true, 0., 1., false);
+    ok(&launch(&root, &output, &[]), 0);
+    ok(&launch(&root, &output, &["--cross-map"]), 0);
+    let run_name = dir(&output).file_name().unwrap().to_owned();
+
+    let moved = t.0.join("moved");
+    fs::rename(&original, &moved).unwrap();
+    let root = moved.join("ArtSource");
+    let output = moved.join("Results");
+    let planned = launch(&root, &output, &["--cross-map", "--plan"]);
+    ok(&planned, 0);
+    let plan: Value = serde_json::from_slice(&planned.stdout).unwrap();
+    assert!(
+        plan["maps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["prepared"] == true)
+    );
+    ok(&launch(&root, &output, &["--cross-map"]), 0);
+    assert_eq!(dir(&output), output.join(run_name));
+    assert_eq!(
+        json_file(dir(&output).join("summary.json"))["fbx_geometry_read"],
+        false
+    );
+}
+
+#[test]
 fn explicit_selection_lists_nested_scopes_and_cross_map_subset() {
     let t = Temp::new();
     let root = t.0.join("input");

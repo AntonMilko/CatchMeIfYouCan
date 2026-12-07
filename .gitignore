@@ -17,6 +17,8 @@ Saved/
 /ImportWorld/ArtSource/
 /ImportWorld/Results/
 /ImportWorld/Build/
+/ImportWorld/AssetLibrary/*.lock
+/ImportWorld/AssetLibrary/*.tmp
 __pycache__/
 *.py[cod]
 /ImportWorld/Tools/BuildingDedupRust/target/

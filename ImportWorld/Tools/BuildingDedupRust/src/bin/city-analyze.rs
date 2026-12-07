@@ -517,6 +517,7 @@ fn algorithm_signature() -> Result<String> {
         include_str!("../fbx.rs"),
         include_str!("../measurement.rs"),
         include_str!("../analysis.rs"),
+        include_str!("../paths.rs"),
         include_str!("../geometry.rs"),
         include_str!("../optimization.rs"),
         include_str!("../search.rs"),
@@ -731,7 +732,7 @@ fn preparation_directory(
     algorithm: &str,
 ) -> Result<(PathBuf, String)> {
     let signature = analysis::digest(
-        &json!({"inventory":inv,"samples":samples,"algorithm":algorithm,"schema":2}),
+        &json!({"inventory":inv.portable_snapshot(),"samples":samples,"algorithm":algorithm,"schema":2}),
     )?;
     let slug: String = city
         .chars()
@@ -829,7 +830,7 @@ fn run(args: Args) -> Result<i32> {
         "prepare_maps"
     };
     let signature = analysis::digest(
-        &json!({"inventory":inv,"samples":args.samples,"neighbors":if args.cross_map{args.neighbors}else{20},"algorithm":algorithm,"mode":mode}),
+        &json!({"inventory":inv.portable_snapshot(),"samples":args.samples,"neighbors":if args.cross_map{args.neighbors}else{20},"algorithm":algorithm,"mode":mode}),
     )?;
     let dir = output.join(format!("{}_{}", mode, &signature[..20]));
     let availability: Vec<_> = prepared
@@ -882,7 +883,7 @@ fn run(args: Args) -> Result<i32> {
         );
     }
     fs::create_dir_all(&dir)?;
-    analysis::atomic_json(&dir.join("input_snapshot.json"), &inv)?;
+    analysis::atomic_json(&dir.join("input_snapshot.json"), &inv.portable_snapshot())?;
     analysis::atomic_json(
         &output.join("latest-run.json"),
         &json!({"mode":mode,"run_directory":dir,"root":inv.root,"signature":signature,"progress":dir.join("progress.json"),"results":dir.join("summary.json")}),
@@ -1088,7 +1089,7 @@ fn run(args: Args) -> Result<i32> {
                     unique += opt["scale_equivalent_unique_meshes"].as_u64().unwrap_or(0) as usize;
                     analysis::atomic_json(
                         &city_dir.join("prepared.json"),
-                        &json!({"signature":city_sig,"city":city,"input_snapshot":city_inv,"samples":args.samples,"algorithm":algorithm,"matching_started":false}),
+                        &json!({"signature":city_sig,"city":city,"input_snapshot":city_inv.portable_snapshot(),"samples":args.samples,"algorithm":algorithm,"matching_started":false}),
                     )?;
                 }
             }
