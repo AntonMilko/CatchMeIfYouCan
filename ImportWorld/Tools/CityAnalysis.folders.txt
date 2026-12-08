@@ -1,0 +1,10 @@
+# Only the folders listed below will be processed, recursively.
+# Paths are relative to ArtSource (or -Root). Absolute paths inside -Root also work.
+# One folder per line. Blank lines and lines starting with # are ignored.
+# Remove # from the folders you need, or enter your own paths.
+# Empty list = no analysis. Both launchers use this same list by default.
+# Examples:
+# Moscow
+# Kazan
+# Nizhniy Novgorod
+# Saint-Petersburg

@@ -1,0 +1,167 @@
+<div id="spb-box-review">
+  <h2>Здание → прямоугольная коробка</h2>
+  <div class="viz-controls">
+    <label class="form-label">Допуск по 3D-отклонению
+      <select class="form-select" id="spb-tolerance">
+        <option value="0.05">5 см</option><option value="0.1">10 см</option><option value="0.2">20 см</option>
+        <option value="0.5" selected>50 см</option><option value="1">1 м</option><option value="2">2 м</option>
+        <option value="3">3 м</option><option value="5">5 м</option><option value="10">10 м</option>
+      </select>
+    </label>
+    <label class="form-label">Какие здания смотреть
+      <select class="form-select" id="spb-band">
+        <option value="outside">Все 3 957 из остатка при 50 см</option>
+        <option value="0.5:1">Отклонение 0,5–1 м</option><option value="1:2">Отклонение 1–2 м</option>
+        <option value="2:3">Отклонение 2–3 м</option><option value="3:5">Отклонение 3–5 м</option>
+        <option value="5:9999">Отклонение больше 5 м</option>
+        <option value="low">До 50 см — 72 примера</option>
+      </select>
+    </label>
+  </div>
+  <div id="spb-counts" class="tabular-nums" aria-live="polite">Чтение геометрии…</div>
+  <div class="viz-row text-small" aria-label="Условные обозначения">
+    <span>Исходник: сплошные рёбра</span><span>Коробка: пунктир</span>
+    <span class="spb-key"><i class="spb-pass"></i>В допуске</span>
+    <span class="spb-key"><i class="spb-warn"></i>Проверить поверхность</span>
+    <span class="spb-key"><i class="spb-fail"></i>Оставить исходник</span>
+  </div>
+  <div id="spb-gallery" class="spb-gallery" aria-label="Реальные здания: вид сверху"></div>
+  <div class="viz-row">
+    <button type="button" class="btn" id="spb-prev">Предыдущие 6</button>
+    <span id="spb-page" class="text-small tabular-nums"></span>
+    <button type="button" class="btn" id="spb-next">Следующие 6</button>
+  </div>
+  <hr>
+  <div id="spb-selected" aria-live="polite"></div>
+  <div class="spb-detail">
+    <div><h3>Вид сверху · XY</h3><svg id="spb-top" role="img" aria-label="Исходные рёбра и коробка, вид сверху"></svg></div>
+    <div><h3 id="spb-side-label">Вид сбоку</h3><svg id="spb-side" role="img" aria-label="Исходные рёбра и коробка, вид сбоку"></svg></div>
+  </div>
+  <div id="spb-metrics" class="text-small tabular-nums"></div>
+  <div class="text-small text-muted">8 вершин · локальные оси коробки · одинаковый масштаб по осям · счётчики включают дубли размещений</div>
+</div>
+<style>
+#spb-box-review{display:flex;flex-direction:column;gap:calc(var(--font-size-base)*.75);color:var(--foreground)}
+#spb-box-review .spb-gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:calc(var(--font-size-base)*.5)}
+#spb-box-review .spb-sample{min-width:0;display:flex;flex-direction:column;gap:calc(var(--font-size-base)*.25)}
+#spb-box-review .spb-sample svg{display:block;width:100%;height:150px;overflow:visible}
+#spb-box-review .spb-detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--font-size-base)}
+#spb-box-review .spb-detail svg{display:block;width:100%;height:245px;overflow:visible}
+#spb-box-review .spb-key{display:inline-flex;align-items:center;gap:calc(var(--font-size-base)*.35)}
+#spb-box-review .spb-key i{display:inline-block;width:12px;height:3px}
+#spb-box-review .spb-pass{background:var(--viz-series-1)}
+#spb-box-review .spb-warn{background:var(--viz-series-2)}
+#spb-box-review .spb-fail{background:var(--viz-series-3)}
+#spb-box-review .spb-source{fill:color-mix(in srgb,var(--foreground) 5%,transparent);stroke:var(--foreground);stroke-width:1.5;stroke-linejoin:round}
+#spb-box-review .spb-edge{fill:none;stroke:var(--foreground);stroke-width:1.5;stroke-linejoin:round}
+#spb-box-review .spb-box{fill:none;stroke-width:2;stroke-dasharray:6 4;pointer-events:none}
+#spb-box-review .spb-scale{fill:none;stroke:var(--muted-foreground);stroke-width:1}
+#spb-box-review .spb-scale-text{fill:var(--muted-foreground)}
+#spb-box-review .spb-dot{fill:var(--foreground)}
+@media(max-width:540px){#spb-box-review .spb-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}#spb-box-review .spb-detail{grid-template-columns:minmax(0,1fr)}}
+</style>
+<script>
+(async()=>{
+const root=document.getElementById('spb-box-review');
+const $=s=>root.querySelector(s), NS='http://www.w3.org/2000/svg';
+const tolerance=$('#spb-tolerance'),band=$('#spb-band'),gallery=$('#spb-gallery');
+const encoded='__BOX_REVIEW_DATA__';
+let data;
+try{
+ const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+ const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+ data=JSON.parse(await new Response(stream).text());
+}catch(error){$('#spb-counts').textContent='Не удалось прочитать геометрию: '+error.message;return;}
+let page=0,selected=0,indices=[];
+const fmt=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:3});
+const integer=n=>Number(n).toLocaleString('ru-RU');
+const status=r=>r[2]>+tolerance.value||!r[4]?'fail':r[3]?'pass':'warn';
+const label=r=>({pass:'Куб по текущему допуску',warn:'В допуске · проверить поверхность',fail:'Оставить исходную геометрию'}[status(r)]);
+function element(tag,attrs={},text){const e=document.createElementNS(NS,tag);for(const [k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;return e;}
+function hull(points){
+ const unique=[...new Map(points.map(p=>[p.join(','),p])).values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+ if(unique.length<3)return unique;
+ const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ const chain=arr=>{const h=[];for(const p of arr){while(h.length>1&&cross(h[h.length-2],h[h.length-1],p)<=0)h.pop();h.push(p);}return h;};
+ return [...chain(unique).slice(0,-1),...chain([...unique].reverse()).slice(0,-1)];
+}
+function drawing(svg,r,view,compact=false){
+ const width=Math.max(100,svg.getBoundingClientRect().width||300),height=compact?150:245;
+ svg.setAttribute('viewBox',`0 0 ${width} ${height}`);svg.replaceChildren();
+ const horizontal=view==='top'?0:(r[5][0]>=r[5][1]?0:1),vertical=view==='top'?1:2;
+ const points=Array.from({length:8},(_,i)=>[r[6][i*3+horizontal],r[6][i*3+vertical]]);
+ const box=[[-r[5][horizontal]/2,-r[5][vertical]/2],[r[5][horizontal]/2,-r[5][vertical]/2],[r[5][horizontal]/2,r[5][vertical]/2],[-r[5][horizontal]/2,r[5][vertical]/2]];
+ const all=[...points,...box],xs=all.map(p=>p[0]),ys=all.map(p=>p[1]);
+ const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+ const scale=Math.min((width-30)/Math.max(maxX-minX,.01),(height-48)/Math.max(maxY-minY,.01));
+ const cx=(minX+maxX)/2,cy=(minY+maxY)/2;
+ const project=p=>[(p[0]-cx)*scale+width/2,(cy-p[1])*scale+(height-27)/2];
+ const xy=p=>project(p).join(',');
+ svg.append(element('title',{},`${r[1]}, участок ${r[0]}, отклонение ${fmt(r[2])} м. ${label(r)}`));
+ svg.append(element('polygon',{points:hull(points).map(xy).join(' '),class:'spb-source'}));
+ for(let j=0;j<r[7].length;j+=2){const a=project(points[r[7][j]]),b=project(points[r[7][j+1]]);svg.append(element('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],class:'spb-edge'}));}
+ svg.append(element('polygon',{points:box.map(xy).join(' '),class:'spb-box',style:`stroke:var(--viz-series-${{pass:1,warn:2,fail:3}[status(r)]})`}));
+ if(!compact)for(const p of points){const q=project(p);svg.append(element('circle',{cx:q[0],cy:q[1],r:2.5,class:'spb-dot'}));}
+ const raw=Math.max((width-30)/scale*.22,.001),base=10**Math.floor(Math.log10(raw));
+ const length=[1,2,5,10].map(v=>v*base).reduce((best,v)=>v<=raw?v:best,base);
+ const px=length*scale,x=(width-px)/2,y=height-21;
+ svg.append(element('path',{d:`M ${x} ${y-3} V ${y+3} M ${x} ${y} H ${x+px} M ${x+px} ${y-3} V ${y+3}`,class:'spb-scale'}));
+ svg.append(element('text',{x:width/2,y:height-3,'text-anchor':'middle',class:'spb-scale-text text-small'},`${fmt(length)} м`));
+}
+function ordered(a){
+ a.sort((i,j)=>data.rows[i][2]-data.rows[j][2]);
+ const first=[...new Set(Array.from({length:Math.min(6,a.length)},(_,i)=>a[Math.round(i*(a.length-1)/Math.max(1,Math.min(6,a.length)-1))]))];
+ const chosen=new Set(first);return [...first,...a.filter(i=>!chosen.has(i))];
+}
+function refilter(){
+ let a=data.rows.map((_,i)=>i);
+ if(band.value==='outside')a=a.filter(i=>data.rows[i][2]>.5||!data.rows[i][4]);
+ else if(band.value==='low')a=a.filter(i=>data.rows[i][2]<=.5&&data.rows[i][4]);
+ else{const [lo,hi]=band.value.split(':').map(Number);a=a.filter(i=>data.rows[i][2]>lo&&data.rows[i][2]<=hi);}
+ indices=ordered(a);page=0;if(!indices.includes(selected))selected=indices[0];
+}
+function detail(){
+ const r=data.rows[selected];if(!r)return;
+ $('#spb-selected').textContent=`${r[1]} · участок ${r[0]} · ${label(r)}`;
+ drawing($('#spb-top'),r,'top');drawing($('#spb-side'),r,'side');
+ $('#spb-side-label').textContent=`Вид сбоку · ${r[5][0]>=r[5][1]?'XZ':'YZ'}`;
+ $('#spb-metrics').textContent=`3D-отклонение: ${fmt(r[2])} м · Углы в плане: ${fmt(r[8])} м · Коробка: ${r[5].map(fmt).join(' × ')} м`;
+}
+function save(){
+ const value={tolerance:+tolerance.value,band:band.value,selected,page};
+ if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{...value,selectedBuilding:data.rows[selected]?.[1],tile:data.rows[selected]?.[0]},privateContent:null}).catch(()=>{});
+}
+function render(){
+ const stat=data.stats.find(s=>s[0]===+tolerance.value);
+ $('#spb-counts').textContent=`Все ${integer(data.total)} объектов с 8 вершинами: в допуске ${integer(stat[1])}, из них с проверкой поверхности ${integer(stat[2])}; вне критериев ${integer(stat[3])}`;
+ gallery.replaceChildren();
+ const current=indices.slice(page*6,page*6+6);
+ for(const i of current){
+  const r=data.rows[i],wrap=document.createElement('div');wrap.className='spb-sample';
+  const button=document.createElement('button');button.className='btn';button.type='button';button.setAttribute('aria-pressed',String(i===selected));
+  button.textContent=`${fmt(r[2])} м · уч. ${r[0]}`;button.setAttribute('aria-label',`${r[1]}, отклонение ${fmt(r[2])} м, выбрать здание`);
+  button.onclick=()=>{selected=i;render();save();};
+  const svg=element('svg',{role:'img','aria-label':`Вид сверху: ${r[1]}`});
+  const caption=document.createElement('span');caption.className='text-small';caption.textContent=label(r);
+  wrap.append(button,svg,caption);gallery.append(wrap);drawing(svg,r,'top',true);
+ }
+ $('#spb-page').textContent=`${indices.length?page*6+1:0}–${Math.min(page*6+6,indices.length)} из ${integer(indices.length)}`;
+ $('#spb-prev').disabled=page===0;$('#spb-next').disabled=page*6+6>=indices.length;
+ detail();
+}
+function apply(state){
+ const v=state?.modelContent||state;if(!v)return;
+ if(data.stats.some(s=>s[0]===v.tolerance))tolerance.value=String(v.tolerance);
+ if([...band.options].some(o=>o.value===v.band))band.value=v.band;
+ refilter();
+ if(indices.includes(v.selected))selected=v.selected;
+ if(Number.isInteger(v.page))page=Math.max(0,Math.min(v.page,Math.ceil(indices.length/6)-1));
+}
+refilter();apply(window.openai?.widgetState);render();
+tolerance.onchange=()=>{render();save();};band.onchange=()=>{refilter();render();save();};
+$('#spb-prev').onclick=()=>{page--;selected=indices[page*6];render();save();};
+$('#spb-next').onclick=()=>{page++;selected=indices[page*6];render();save();};
+window.addEventListener('openai:set_globals',event=>{if(event.detail?.globals?.widgetState){apply(event.detail.globals.widgetState);render();}});
+let resizeTimer;new ResizeObserver(()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{for(const svg of gallery.querySelectorAll('svg')){const idx=[...gallery.querySelectorAll('svg')].indexOf(svg);drawing(svg,data.rows[indices[page*6+idx]],'top',true);}detail();},60);}).observe(root);
+})();
+</script>
