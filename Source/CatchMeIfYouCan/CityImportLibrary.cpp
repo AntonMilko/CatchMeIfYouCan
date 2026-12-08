@@ -103,11 +103,19 @@ FString UCityImportLibrary::ImportManifest(const FString& ManifestFile)
     FString Text;if(!FFileHelper::LoadFileToString(Text,*ManifestFile)) return TEXT("ERROR: Cannot read manifest");
     TSharedPtr<FJsonObject> Root;if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Root)) return TEXT("ERROR: Invalid manifest JSON");
     const FString AssetRoot=TEXT("/Game/ThirdPerson/CityGenerated/SPB_Test");
-    UMaterialInterface* Material=PrepareCityWorldMaterial();
+    const FString SharedRoot=TEXT("/Game/ThirdPerson/CityGenerated/Shared/");
+    FString TargetMap;
+    const bool bSharedImport=Root->TryGetStringField(TEXT("target_map"),TargetMap);
+    if(bSharedImport && World->GetOutermost()->GetName()!=TargetMap)
+        return TEXT("ERROR: Manifest targets a different map");
+    const FName GeneratedTag=bSharedImport ? FName(TEXT("CITYIMPORT_GENERATED_V1")) : FName(TEXT("SPB_GENERATED_TEST_V2"));
+    UMaterialInterface* Material=bSharedImport
+        ? LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/ThirdPerson/CityGenerated/SPB_Test/M_CityWorldGrid.M_CityWorldGrid"))
+        : PrepareCityWorldMaterial();
     if(!Material) return TEXT("ERROR: Could not save city world material");
     bool bUpdateExisting=false;
     Root->TryGetBoolField(TEXT("update_existing_only"),bUpdateExisting);
-    if(bUpdateExisting)
+    if(bUpdateExisting && !bSharedImport)
     {
         TSet<UStaticMesh*> UpdatedMeshes;
         int32 Count=0;
@@ -141,12 +149,34 @@ FString UCityImportLibrary::ImportManifest(const FString& ManifestFile)
     }
     TMap<FString,UStaticMesh*> Meshes;
     // Complete asset preparation before changing level actors.
-    const int32 TotalMeshes=Root->GetArrayField(TEXT("meshes")).Num();int32 DoneMeshes=0;
+    const int32 TotalMeshes=Root->GetArrayField(TEXT("meshes")).Num();int32 DoneMeshes=0, ReusedMeshes=0;
     for(const auto& Value:Root->GetArrayField(TEXT("meshes")))
     {
         const auto& Obj=Value->AsObject();const FString Key=Obj->GetStringField(TEXT("key"));
         FString SafeKey=Key.Replace(TEXT("-"),TEXT("_"));
-        const FString PackageName=AssetRoot/TEXT("SM_")+SafeKey;
+        FString PackageName=AssetRoot/TEXT("SM_")+SafeKey;
+        if(bSharedImport)
+        {
+            if(!Obj->TryGetStringField(TEXT("asset_package"),PackageName) ||
+               (!PackageName.StartsWith(SharedRoot) && !PackageName.StartsWith(AssetRoot/TEXT("SM_"))) ||
+               !FPackageName::IsValidLongPackageName(PackageName))
+                return TEXT("ERROR: Invalid city mesh package ")+PackageName;
+            const FString ObjectPath=PackageName+TEXT(".")+FPackageName::GetLongPackageAssetName(PackageName);
+            if(FPackageName::DoesPackageExist(PackageName))
+            {
+                UStaticMesh* Existing=LoadObject<UStaticMesh>(nullptr,*ObjectPath,nullptr,LOAD_NoWarn|LOAD_Quiet);
+                if(!Existing) return TEXT("ERROR: City mesh package exists without its static mesh ")+PackageName;
+                Meshes.Add(Key,Existing);
+                ++ReusedMeshes;
+                ++DoneMeshes;
+                continue;
+            }
+            if(!PackageName.StartsWith(SharedRoot))
+                return TEXT("ERROR: Referenced Petersburg mesh missing ")+PackageName;
+        }
+        const TArray<TSharedPtr<FJsonValue>>* Triangles=nullptr;
+        if(!Obj->TryGetArrayField(TEXT("triangles_cm"),Triangles) || Triangles->IsEmpty())
+            return TEXT("ERROR: Referenced city mesh is missing and the manifest contains no geometry ")+PackageName;
         UPackage* Package=CreatePackage(*PackageName);Package->FullyLoad();
         UStaticMesh* Mesh=FindObject<UStaticMesh>(Package,*FPackageName::GetLongPackageAssetName(PackageName));
         const bool bNew=Mesh==nullptr;
@@ -158,7 +188,7 @@ FString UCityImportLibrary::ImportManifest(const FString& ManifestFile)
         auto UVs=Attributes.GetVertexInstanceUVs();UVs.SetNumChannels(1);
         FPolygonGroupID Group=Description.CreatePolygonGroup();
         Attributes.GetPolygonGroupMaterialSlotNames()[Group]=TEXT("CityShared");
-        for(const auto& TriValue:Obj->GetArrayField(TEXT("triangles_cm")))
+        for(const auto& TriValue:*Triangles)
         {
             const auto& JTri=TriValue->AsArray();FVector3f P[3];
             for(int32 I=0;I<3;++I){const auto& V=JTri[I]->AsArray();P[I]=FVector3f(V[0]->AsNumber(),V[1]->AsNumber(),V[2]->AsNumber());}
@@ -199,18 +229,31 @@ FString UCityImportLibrary::ImportManifest(const FString& ManifestFile)
         UE_LOG(LogTemp,Display,TEXT("CITY_PROGRESS meshes %d/%d remaining=%d"),DoneMeshes,TotalMeshes,TotalMeshes-DoneMeshes);
     }
     TArray<AActor*> Old;
-    for(TActorIterator<ACityInstanceBatchActor> It(World);It;++It) if(It->ActorHasTag(TEXT("SPB_GENERATED_TEST_V2"))) Old.Add(*It);
-    for(AActor* Actor:Old) World->EditorDestroyActor(Actor,true);
+    for(TActorIterator<ACityInstanceBatchActor> It(World);It;++It) if(It->ActorHasTag(GeneratedTag)) Old.Add(*It);
+    if(!bSharedImport) for(AActor* Actor:Old) World->EditorDestroyActor(Actor,true);
     int32 Batches=0,Instances=0;
     for(const auto& BatchValue:Root->GetArrayField(TEXT("batches")))
     {
         auto B=BatchValue->AsObject();const FString Key=B->GetStringField(TEXT("mesh"));
         auto Found=Meshes.Find(Key);if(!Found) return TEXT("ERROR: Missing mesh ")+Key;
         const auto& C=B->GetArrayField(TEXT("origin_cm"));FVector Origin(C[0]->AsNumber(),C[1]->AsNumber(),C[2]->AsNumber());
-        auto* Actor=Cast<ACityInstanceBatchActor>(GEditor->AddActor(World->GetCurrentLevel(),ACityInstanceBatchActor::StaticClass(),FTransform(Origin)));
+        ACityInstanceBatchActor* Actor=nullptr;
+        if(bSharedImport)
+        {
+            FActorSpawnParameters Params;
+            Params.OverrideLevel=World->GetCurrentLevel();
+            Params.ObjectFlags|=RF_Transactional;
+            Actor=World->SpawnActor<ACityInstanceBatchActor>(Origin,FRotator::ZeroRotator,Params);
+        }
+        else
+        {
+            Actor=Cast<ACityInstanceBatchActor>(GEditor->AddActor(World->GetCurrentLevel(),ACityInstanceBatchActor::StaticClass(),FTransform(Origin)));
+        }
         if(!Actor) return TEXT("ERROR: Cannot spawn batch actor");
-        Actor->Tags.Add(TEXT("SPB_GENERATED_TEST_V2"));Actor->SetFolderPath(TEXT("SPB_Optimized/TestArea"));
-        Actor->SourceCell=B->GetStringField(TEXT("cell"));Actor->SetActorLabel(TEXT("SPB_")+Actor->SourceCell+TEXT("_")+Key);
+        Actor->Tags.Add(GeneratedTag);
+        Actor->SetFolderPath(bSharedImport ? TEXT("CityImport/Buildings") : TEXT("SPB_Optimized/TestArea"));
+        Actor->SourceCell=B->GetStringField(TEXT("cell"));
+        Actor->SetActorLabel((bSharedImport ? FString(TEXT("City_")) : FString(TEXT("SPB_")))+Actor->SourceCell+TEXT("_")+Key);
         auto* Component=Actor->Instances.Get();Component->SetStaticMesh(*Found);Component->SetMaterial(0,Material);
         if(Key==TEXT("box")){Component->SetCollisionProfileName(TEXT("BlockAll"));Component->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);}
         TArray<FTransform> Transforms;
@@ -230,13 +273,31 @@ FString UCityImportLibrary::ImportManifest(const FString& ManifestFile)
             Actor->SetActorLocation(Origin+Center);
             for(FTransform& T:Transforms) T.AddToTranslation(-Center);
         }
+        if(bSharedImport)
+        {
+            const TArray<TSharedPtr<FJsonValue>>* SourceIds=nullptr;
+            if(!B->TryGetArrayField(TEXT("source_ids"),SourceIds) || SourceIds->Num()!=Transforms.Num())
+                return TEXT("ERROR: City batch source identity count mismatch");
+            Actor->BuildingIds.Reserve(SourceIds->Num());
+            for(const auto& SourceId:*SourceIds) Actor->BuildingIds.Add(FName(*SourceId->AsString()));
+            Actor->bBuildingIdsInitialized=true;
+        }
+        if(bSharedImport) Component->bAutoRebuildTreeOnInstanceChanges=false;
         Component->AddInstances(Transforms,false,false,false);Component->BuildTreeIfOutdated(false,true);Actor->MarkPackageDirty();
         FVector GeographicPosition=Actor->GetActorLocation();GeographicPosition.Y=-GeographicPosition.Y;
-        Actor->SetActorLocation(GeographicPosition);Actor->SetActorScale3D(FVector(1,-1,1));Actor->Tags.Add(TEXT("SPB_GEO_EAST_SOUTH_UP"));
+        Actor->SetActorLocation(GeographicPosition);Actor->SetActorScale3D(FVector(1,-1,1));Actor->Tags.Add(bSharedImport ? FName(TEXT("CITY_GEO_EAST_SOUTH_UP")) : FName(TEXT("SPB_GEO_EAST_SOUTH_UP")));
         ++Batches;Instances+=Transforms.Num();
         if(Batches%100==0||Batches==Root->GetArrayField(TEXT("batches")).Num()) UE_LOG(LogTemp,Display,TEXT("CITY_PROGRESS groups %d/%d remaining=%d instances=%d"),Batches,Root->GetArrayField(TEXT("batches")).Num(),Root->GetArrayField(TEXT("batches")).Num()-Batches,Instances);
     }
-    World->MarkPackageDirty();return FString::Printf(TEXT("OK: %d assets, %d spatial batches, %d instances"),Meshes.Num(),Batches,Instances);
+    if(bSharedImport)
+    {
+        for(AActor* Actor:Old) World->EditorDestroyActor(Actor,true);
+        UE_LOG(LogTemp,Display,TEXT("CITY_IMPORT_ASSETS created=%d reused=%d"),DoneMeshes-ReusedMeshes,ReusedMeshes);
+    }
+    World->MarkPackageDirty();
+    if(bSharedImport)
+        return FString::Printf(TEXT("OK: %d assets, %d spatial batches, %d instances; created=%d reused=%d"),Meshes.Num(),Batches,Instances,DoneMeshes-ReusedMeshes,ReusedMeshes);
+    return FString::Printf(TEXT("OK: %d assets, %d spatial batches, %d instances"),Meshes.Num(),Batches,Instances);
 #else
     return TEXT("ERROR: Editor only");
 #endif
