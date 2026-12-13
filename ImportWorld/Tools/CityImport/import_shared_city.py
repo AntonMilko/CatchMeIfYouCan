@@ -28,20 +28,37 @@ def inspect(actors, expected, package_only=False):
     for actor in actors:
         if not actor.actor_has_tag("CITYIMPORT_GENERATED_V1"):
             continue
-        label = actor.get_actor_label()
-        assert label not in batches, f"Repeated batch actor {label}"
-        batches[label] = actor
+        component = actor.get_editor_property("instances")
+        instance_count = component.get_instance_count()
+        assert len(actor.get_editor_property("building_ids")) == instance_count, (
+            f"Missing source IDs in {actor.get_actor_label()}"
+        )
+        if actor.actor_has_tag("CITYOPT_BATCH_V1"):
+            spans = []
+            for tag in actor.tags:
+                value = str(tag)
+                if value.startswith("CITYOPT_SOURCE|"):
+                    _, start, count, label = value.split("|", 3)
+                    spans.append((int(start), int(count), label))
+            offset = 0
+            for start, count, label in sorted(spans):
+                assert start == offset and count > 0, f"Invalid source range for {label}"
+                offset += count
+            assert offset == instance_count, f"Incomplete source ranges in {actor.get_actor_label()}"
+        else:
+            spans = [(0, instance_count, actor.get_actor_label())]
+        for start, count, label in spans:
+            assert label not in batches, f"Repeated batch actor {label}"
+            batches[label] = actor, component, start, count
     assert batches.keys() == expected.keys(), "Batch membership differs from the manifest"
     instances = 0
     max_error = 0.0
-    for label, actor in batches.items():
+    for label, (actor, component, start, instance_count) in batches.items():
         path, count, point = expected[label]
-        component = actor.get_editor_property("instances")
         mesh = component.get_editor_property("static_mesh")
         assert mesh.get_path_name().split(".")[0] == path, f"Unexpected shared mesh for {label}"
-        assert component.get_instance_count() == count, f"Instance count differs for {label}"
-        assert len(actor.get_editor_property("building_ids")) == count, f"Missing source IDs in {label}"
-        position = component.get_instance_transform(0, world_space=not package_only).translation
+        assert instance_count == count, f"Instance count differs for {label}"
+        position = component.get_instance_transform(start, world_space=not package_only).translation
         if package_only:
             assert component == actor.get_editor_property("root_component"), f"Unexpected root for {label}"
             origin = component.get_editor_property("relative_location")
