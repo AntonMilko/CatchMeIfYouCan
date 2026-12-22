@@ -1,0 +1,11 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "Railway Placement Editor",
+  "Description": "Editor-only placement and landscape access generation for railway stations.",
+  "Category": "Editor",
+  "EnabledByDefault": true,
+  "CanContainContent": false,
+  "Modules": [{"Name":"RailwayPlacementEditor","Type":"Editor","LoadingPhase":"Default"}]
+}
