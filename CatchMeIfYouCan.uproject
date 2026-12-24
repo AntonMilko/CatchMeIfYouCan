@@ -118,6 +118,10 @@
 		{
 			"Name": "ProceduralMeshComponent",
 			"Enabled": false
+		},
+		{
+			"Name": "RailwayPlacementEditor",
+			"Enabled": true
 		}
 	]
 }
